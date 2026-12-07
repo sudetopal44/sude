@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beni ne kadar tanıyorsun?</title>
+<style>
+  :root { --bg:#f7f6f2; --surface:#fff; --text:#1d2420; --muted:#5d6a63; --accent:#1f5c4a; --on-accent:#fff; --line:#dcdad2; --bad:#a3321f; --good:#1f5c4a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141916; --surface:#1c231f; --text:#e8ece9; --muted:#9aa8a0; --accent:#6fcfb0; --on-accent:#10201a; --line:#2c3631; --bad:#ff8d7a; --good:#6fcfb0; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,sans-serif; line-height:1.6; }
+  .wrap { max-width:640px; margin:0 auto; padding:48px 20px 80px; }
+  h1 { font-family:Georgia,serif; font-size:2.1rem; line-height:1.2; margin:0 0 10px; }
+  h2 { font-family:Georgia,serif; font-size:1.4rem; margin:0 0 16px; }
+  .lead { color:var(--muted); margin:0 0 28px; }
+  label { display:block; font-weight:600; margin-bottom:18px; }
+  label small { display:block; font-weight:400; color:var(--muted); }
+  input[type=text], select { width:100%; margin-top:6px; padding:10px 12px; font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--line); border-radius:8px; }
+  input.h { margin-top:8px; }
+  button, .btn { font:inherit; font-weight:600; cursor:pointer; border-radius:8px; padding:11px 20px; border:1px solid var(--accent); background:var(--accent); color:var(--on-accent); text-decoration:none; display:inline-block; }
+  button.ghost, .btn.ghost { background:transparent; color:var(--accent); }
+  .row { display:flex; flex-wrap:wrap; gap:10px; margin:16px 0; }
+  .err { color:var(--bad); min-height:1.4em; margin:0 0 12px; font-weight:600; }
+  .progress { height:6px; background:var(--line); border-radius:3px; margin-bottom:24px; overflow:hidden; }
+  .progress i { display:block; height:100%; background:var(--accent); }
+  .score { font-family:Georgia,serif; font-size:5rem; line-height:1; color:var(--accent); margin:8px 0; }
+  .review, .results { list-style:none; padding:0; margin:20px 0 0; }
+  .review li, .results li { border-top:1px solid var(--line); padding:12px 0; }
+  .results li { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
+  .results small { color:var(--muted); display:block; }
+  .pct { font-family:Georgia,serif; font-size:1.5rem; color:var(--accent); white-space:nowrap; }
+  .ok { color:var(--good); } .no { color:var(--bad); }
+  .stat { color:var(--muted); margin:0 0 4px; }
+  details { margin:12px 0; } summary { cursor:pointer; font-weight:600; }
+  details ol { color:var(--muted); }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+</style>
+</head>
+<body>
+<main class="wrap" id="app"><p class="lead">Yükleniyor…</p></main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signInAnonymously, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, addDoc, collection, query, orderBy, getDocs, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ====== BURAYI KENDİ FIREBASE BİLGİLERİNLE DOLDUR ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyBFUkB5SBQP0TenTQ5C7kAETaRHXBFXZWU",
+  authDomain: "arkadaslik-testi.firebaseapp.com",
+  projectId: "arkadaslik-testi",
+  appId: "1:49161360602:web:cf317c064b084fe97601e3"
+};
+/* ======================================================= */
+
+const app = document.getElementById('app');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+if (firebaseConfig.apiKey === "BURAYA") {
+  app.innerHTML = '<h1>Kurulum eksik</h1><p class="lead">Dosyanın üstündeki <b>firebaseConfig</b> bölümüne Firebase bilgilerini yapıştırman gerekiyor.</p>';
+  throw new Error('firebaseConfig doldurulmadı');
+}
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+const db = getFirestore(fb);
+
+/* ---------- Sorular ---------- */
+const ZODIAC = ['Koç','Boğa','İkizler','Yengeç','Aslan','Başak','Terazi','Akrep','Yay','Oğlak','Kova','Balık'];
+const FIELDS = [
+  { k:'color',   t:'text',    p:'En sevdiğin renk ne?',                q:(n,g) => g + ' en sevdiği renk ne?' },
+  { k:'num',     t:'num',     p:'Favori sayın kaç?',                   q:(n,g) => g + ' favori sayısı kaç?' },
+  { k:'age',     t:'num',     p:'Kaç yaşındasın?',                     q:(n,g) => n + ' kaç yaşında?' },
+  { k:'sib',     t:'num',     p:'Kaç kardeşsin?', h:'Kendin hariç yaz.', q:(n,g) => g + ' kaç kardeşi var?' },
+  { k:'height',  t:'height',  p:'Boyun kaç?', h:'Santimetre olarak yaz. Örn: 170', q:(n,g) => g + ' boyu kaç cm?', fh:'3 cm fark doğru sayılır.' },
+  { k:'hobbies', t:'hobbies', p:'En sevdiğin 3 hobin ne?',             q:(n,g) => g + ' en sevdiği 3 hobisi nedir?', fh:'Üç ayrı kutuya yaz. Sıra önemli değil.' },
+  { k:'food',    t:'text',    p:'En sevdiğin yemek ne?',               q:(n,g) => g + ' en sevdiği yemek ne?' },
+  { k:'animal',  t:'text',    p:'En sevdiğin hayvan ne?',              q:(n,g) => g + ' en sevdiği hayvan ne?' },
+  { k:'watch',   t:'list',    p:'Ne tarz şeyler izlemeyi seversin?', h:'Virgülle ayırarak yaz. Örn: komedi, korku, belgesel', q:(n,g) => n + ' ne tarz şeyler izlemeyi sever?', fh:'Virgülle ayırarak yaz.' },
+  { k:'zodiac',  t:'zodiac',  p:'Burcun ne?',                          q:(n,g) => g + ' burcu ne?' }
+];
+
+/* ---------- Yardımcılar ---------- */
+function gen(name) {            // "Sude Topal" -> "Sude Topal'ın"
+  const n = name.trim(), lw = n.split(/\s+/).pop().toLocaleLowerCase('tr'), V = 'aeıioöuü';
+  let last = ''; for (const c of lw) if (V.includes(c)) last = c;
+  const s = 'aı'.includes(last) ? 'ın' : 'ei'.includes(last) ? 'in' : 'ou'.includes(last) ? 'un' : 'ün';
+  return n + "'" + (V.includes(lw[lw.length - 1]) ? 'n' : '') + s;
+}
+const norm = s => String(s).toLocaleLowerCase('tr').replace(/[çğıöşüâîû]/g, c => ({'ç':'c','ğ':'g','ı':'i','ö':'o','ş':'s','ü':'u','â':'a','î':'i','û':'u'}[c]))
+  .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const same = (a, b) => { const x = norm(a), y = norm(b); return !!x && !!y && (x === y || (y.length >= 3 && x.includes(y)) || (x.length >= 3 && y.includes(x))); };
+const num = v => { const x = parseFloat(String(v).replace(',', '.')); return isNaN(x) ? null : x; };
+const cm = v => { let x = num(v); return x !== null && x < 3 ? x * 100 : x; };
+const items = v => (Array.isArray(v) ? v : String(v).split(/[,;\n]| ve /i)).map(x => String(x).trim()).filter(Boolean);
+const show = v => { const s = Array.isArray(v) ? v.filter(Boolean).join(', ') : String(v || ''); return s || '(boş)'; };
+
+function credit(f, mine, theirs) {
+  if (f.t === 'num') { const a = num(mine), b = num(theirs); return a !== null && a === b ? 1 : 0; }
+  if (f.t === 'height') { const a = cm(mine), b = cm(theirs); return a !== null && b !== null && Math.abs(a - b) <= 3 ? 1 : 0; }
+  if (f.t === 'hobbies' || f.t === 'list') {
+    const own = items(mine), his = items(theirs);
+    return own.length ? own.filter(o => his.some(x => same(o, x))).length / own.length : 0;
+  }
+  return same(mine, theirs) ? 1 : 0;
+}
+
+function inputHTML(f, val) {
+  if (f.t === 'hobbies') return [0, 1, 2].map(i => '<input type="text" class="h" maxlength="40" aria-label="Hobi ' + (i + 1) + '" placeholder="Hobi ' + (i + 1) + '" value="' + esc((val || [])[i] || '') + '">').join('');
+  if (f.t === 'zodiac') return '<select><option value="">Seç</option>' + ZODIAC.map(z => '<option' + (val === z ? ' selected' : '') + '>' + z + '</option>').join('') + '</select>';
+  const mode = f.t === 'num' || f.t === 'height' ? ' inputmode="numeric"' : '';
+  return '<input type="text" maxlength="80"' + mode + ' value="' + esc(val || '') + '">';
+}
+function readInput(root, f) {
+  if (f.t === 'hobbies') return [...root.querySelectorAll('input')].map(x => x.value.trim());
+  return root.querySelector('input,select').value.trim();
+}
+const filled = (f, v) => f.t === 'hobbies' ? v.every(Boolean) : !!v;
+
+/* ---------- Yönlendirme ---------- */
+const m = location.hash.match(/^#u=([\w-]+)$/);
+window.addEventListener('hashchange', () => location.reload());
+m ? friend(m[1]) : owner();
+
+/* =================== TEST SAHİBİ =================== */
+function owner() {
+  onAuthStateChanged(auth, u => (!u || u.isAnonymous) ? loginView() : dashboard(u));
+}
+
+function loginView() {
+  app.innerHTML = '<h1>Beni ne kadar tanıyorsun?</h1>' +
+    '<p class="lead">Kendin hakkında 10 soruyu cevapla. Sana özel bir test linki oluşsun. Arkadaşların linki açıp seni ne kadar tanıdıklarını görsün.</p>' +
+    '<button id="login">Google ile giriş yap</button><p class="err" id="err" role="alert"></p>';
+  document.getElementById('login').onclick = async () => {
+    try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+    catch (e) { document.getElementById('err').textContent = 'Giriş yapılamadı: ' + (e.code || e.message); }
+  };
+}
+
+async function dashboard(u) {
+  app.innerHTML = '<p class="lead">Yükleniyor…</p>';
+  let snap;
+  try { snap = await getDoc(doc(db, 'quizzes', u.uid)); }
+  catch (e) { app.innerHTML = '<h1>Hata</h1><p class="err">' + esc(e.code || e.message) + '</p>'; return; }
+  if (!snap.exists()) return profileForm(u, null);
+  const d = snap.data(), g = gen(d.n);
+  const link = location.origin + location.pathname + '#u=' + u.uid;
+
+  let rows = [];
+  try {
+    const rs = await getDocs(query(collection(db, 'quizzes', u.uid, 'results'), orderBy('createdAt', 'desc')));
+    rows = rs.docs.map(x => x.data());
+  } catch (e) {}
+  const avg = rows.length ? Math.round(rows.reduce((a, r) => a + r.pct, 0) / rows.length) : 0;
+
+  app.innerHTML = '<h1>Testin hazır, ' + esc(d.n.split(' ')[0]) + '!</h1>' +
+    '<p class="lead">Bu linki arkadaşlarına gönder.</p>' +
+    '<label>Paylaşım linki<input type="text" id="link" readonly value="' + esc(link) + '"></label>' +
+    '<div class="row"><button id="copy">Linki kopyala</button>' +
+    '<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent('Beni ne kadar tanıyorsun? Testi çöz: ' + link) + '">WhatsApp\'ta paylaş</a></div>' +
+    '<p class="err" id="msg" role="status"></p>' +
+    '<details><summary>Arkadaşlarına sorulacak sorular</summary><ol>' + FIELDS.map(f => '<li>' + esc(f.q(d.n, g)) + '</li>').join('') + '</ol></details>' +
+    '<h2 style="margin-top:32px">Sonuçlar</h2>' +
+    (rows.length ? '<p class="stat">' + rows.length + ' kişi çözdü · ortalama %' + avg + '</p>' : '<p class="lead">Henüz kimse çözmedi.</p>') +
+    '<ul class="results">' + rows.map(r =>
+      '<li><span>' + esc(r.name) + '<small>' + esc(Math.round(r.score * 10) / 10) + ' / ' + esc(r.total) + ' puan · ' +
+      (r.createdAt ? r.createdAt.toDate().toLocaleString('tr-TR') : '') + '</small></span><span class="pct">%' + esc(r.pct) + '</span></li>').join('') + '</ul>' +
+    '<div class="row"><button class="ghost" id="refresh">Yenile</button>' +
+    '<button class="ghost" id="edit">Cevaplarımı düzenle</button>' +
+    '<button class="ghost" id="out">Çıkış yap</button></div>';
+
+  document.getElementById('copy').onclick = async () => {
+    const inp = document.getElementById('link');
+    try { await navigator.clipboard.writeText(link); } catch (e) { inp.select(); document.execCommand('copy'); }
+    const msg = document.getElementById('msg'); msg.style.color = 'var(--good)'; msg.textContent = 'Link kopyalandı.';
+  };
+  document.getElementById('refresh').onclick = () => dashboard(u);
+  document.getElementById('edit').onclick = () => profileForm(u, d);
+  document.getElementById('out').onclick = () => signOut(auth);
+}
+
+function profileForm(u, old) {
+  let h = '<h1>Önce seni tanıyalım</h1><p class="lead">Cevapların bittiğinde arkadaşlarına sorulacak sorular otomatik oluşacak.</p>' +
+    '<label>Adın ve soyadın<input type="text" id="name" maxlength="50" autocomplete="name" value="' + esc(old ? old.n : (u.displayName || '')) + '"></label>';
+  FIELDS.forEach((f, i) => {
+    h += '<label data-k="' + f.k + '">' + (i + 1) + '. ' + esc(f.p) + (f.h ? '<small>' + esc(f.h) + '</small>' : '') + inputHTML(f, old && old.a[f.k]) + '</label>';
+  });
+  h += '<p class="err" id="err" role="alert"></p><button id="make">Testi oluştur</button>';
+  app.innerHTML = h;
+
+  document.getElementById('make').onclick = async () => {
+    const err = document.getElementById('err');
+    const fail = t => { err.textContent = t; err.scrollIntoView({ block: 'center' }); };
+    const n = document.getElementById('name').value.trim().replace(/\s+/g, ' ');
+    if (n.split(' ').length < 2) return fail('Adını ve soyadını yaz.');
+    const a = {};
+    for (let i = 0; i < FIELDS.length; i++) {
+      const f = FIELDS[i], v = readInput(app.querySelector('label[data-k="' + f.k + '"]'), f);
+      if (!filled(f, v)) return fail((i + 1) + '. soruyu cevapla.');
+      if ((f.t === 'num' || f.t === 'height') && num(v) === null) return fail((i + 1) + '. soruya sayı yaz.');
+      a[f.k] = v;
+    }
+    try { await setDoc(doc(db, 'quizzes', u.uid), { n, a, updatedAt: serverTimestamp() }); dashboard(u); }
+    catch (e) { fail('Kaydedilemedi: ' + (e.code || e.message)); }
+  };
+}
+
+/* =================== ARKADAŞ =================== */
+async function friend(uid) {
+  let d;
+  try {
+    const snap = await getDoc(doc(db, 'quizzes', uid));
+    if (!snap.exists()) throw 0;
+    d = snap.data();
+  } catch (e) {
+    app.innerHTML = '<h1>Link çalışmıyor</h1><p class="lead">Bu test bulunamadı. Linki gönderen kişiden yenisini iste.</p>';
+    return;
+  }
+  const g = gen(d.n);
+  intro();
+
+  function intro() {
+    app.innerHTML = '<h1>Beni ne kadar tanıyorsun?</h1>' +
+      '<p class="lead">Bu testi <b>' + esc(d.n) + '</b> hazırladı. 10 soruyu cevapla, arkadaşlık yüzdeni gör.</p>' +
+      '<label>Adın<input type="text" id="fname" maxlength="40" autocomplete="name"></label>' +
+      '<p class="err" id="err" role="alert"></p><button id="start">Teste başla</button>';
+    const go = async () => {
+      const f = document.getElementById('fname').value.trim(), err = document.getElementById('err');
+      if (!f) { err.textContent = 'Başlamak için adını yaz.'; return; }
+      try { if (!auth.currentUser) await signInAnonymously(auth); }
+      catch (e) { err.textContent = 'Giriş yapılamadı: ' + (e.code || e.message); return; }
+      ask(f, 0, []);
+    };
+    document.getElementById('start').onclick = go;
+    document.getElementById('fname').onkeydown = e => { if (e.key === 'Enter') go(); };
+  }
+
+  function ask(fname, i, ans) {
+    const f = FIELDS[i];
+    app.innerHTML = '<div class="progress" aria-hidden="true"><i style="width:' + (i / FIELDS.length * 100) + '%"></i></div>' +
+      '<p class="lead" style="margin-bottom:12px">Soru ' + (i + 1) + ' / ' + FIELDS.length + '</p>' +
+      '<form id="qf"><label id="qbox"><span style="font-family:Georgia,serif;font-size:1.4rem">' + esc(f.q(d.n, g)) + '</span>' +
+      (f.fh ? '<small>' + esc(f.fh) + '</small>' : '') + inputHTML(f) + '</label>' +
+      '<p class="err" id="err" role="alert"></p>' +
+      '<div class="row"><button type="submit">' + (i + 1 < FIELDS.length ? 'Sonraki' : 'Bitir') + '</button>' +
+      '<button type="button" class="ghost" id="skip">Bilmiyorum</button></div></form>';
+    const box = document.getElementById('qbox'), first = box.querySelector('input,select'); first.focus();
+    const next = v => { const a2 = ans.concat([v]); i + 1 < FIELDS.length ? ask(fname, i + 1, a2) : finish(fname, a2); };
+    document.getElementById('qf').onsubmit = e => {
+      e.preventDefault();
+      const v = readInput(box, f);
+      if (f.t === 'hobbies' ? v.every(x => !x) : !v) { document.getElementById('err').textContent = 'Bir cevap yaz ya da "Bilmiyorum" de.'; return; }
+      next(v);
+    };
+    document.getElementById('skip').onclick = () => next(f.t === 'hobbies' ? ['', '', ''] : '');
+  }
+
+  async function finish(fname, ans) {
+    const cr = FIELDS.map((f, i) => credit(f, d.a[f.k], ans[i]));
+    const score = Math.round(cr.reduce((a, b) => a + b, 0) * 10) / 10;
+    const pct = Math.round(score / FIELDS.length * 100);
+    let saved = true;
+    try { await addDoc(collection(db, 'quizzes', uid, 'results'), { name: fname, score, total: FIELDS.length, pct, createdAt: serverTimestamp() }); }
+    catch (e) { saved = false; }
+    const msg = pct >= 90 ? 'Beni çok iyi tanıyorsun. Sen gerçek bir yakın arkadaşsın.'
+      : pct >= 70 ? 'Beni gayet iyi tanıyorsun.'
+      : pct >= 40 ? 'Fena değil, ama birbirimizi biraz daha tanıyabiliriz.'
+      : 'Birlikte daha çok vakit geçirmemiz lazım.';
+    app.innerHTML = '<p class="lead" style="margin-bottom:0">' + esc(fname) + ' ve ' + esc(d.n) + '</p>' +
+      '<div class="score">%' + pct + '</div>' +
+      '<h2>Arkadaşlık yüzdesi</h2><p>' + score + ' / ' + FIELDS.length + ' puan. ' + msg + '</p>' +
+      (saved ? '' : '<p class="err">Sonucun kaydedilemedi.</p>') +
+      '<div class="row"><a class="btn" href="' + esc(location.pathname) + '">Sen de aynı testi yap</a></div>' +
+      '<ul class="review">' + FIELDS.map((f, i) => {
+        const c = cr[i], cls = c === 1 ? 'ok' : c > 0 ? '' : 'no', mark = c === 1 ? '✓' : c > 0 ? '½' : '✗';
+        return '<li><strong>' + esc(f.q(d.n, g)) + '</strong><br>' +
+          '<span class="' + cls + '">' + mark + ' Senin cevabın: ' + esc(show(ans[i])) + '</span><br>' +
+          '<span class="ok">Doğrusu: ' + esc(show(d.a[f.k])) + '</span></li>';
+      }).join('') + '</ul>';
+  }
+}
+</script>
+</body>
+</html>
